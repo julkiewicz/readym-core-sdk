@@ -640,6 +640,53 @@ public class NetworkedEventTests(ITestOutputHelper output)
             }
             """);
 
+    /// <summary>
+    /// An event that declared no Reject type is still refused, by the policy or a bare Cancel(), and the raiser can
+    /// have something to undo. So it may handle the refusal, and the handler runs on every one.
+    /// </summary>
+    [Fact]
+    public void A_rejected_handler_without_a_reason_runs_on_every_refusal_of_an_event_that_declared_no_reject_type()
+    {
+        var result = RunClient("""
+            using ReadyM.SDK.Attributes;
+            using ReadyM.SDK.Events;
+            using Other.Common;
+            namespace Other.Client;
+            [Service]
+            public partial class AuditView
+            {
+                [EventHandler(Stage.Rejected)]
+                public void Undo(in AuditEvent e, EventContext ctx) { }
+
+                [EventHandler(Stage.Rejected)]
+                public void Forget(in AuditEvent e) { }
+            }
+            """);
+
+        Assert.Empty(result.CompilationDiagnostics.Where(d => d.Severity == DiagnosticSeverity.Error));
+        Assert.Contains(
+            $"            case {Attributes}.Stage.Rejected:\n"
+            + "                auditView.Undo(in networkEvent, context);\n"
+            + "                auditView.Forget(in networkEvent);\n"
+            + "                break;\n",
+            Generated(result));
+    }
+
+    [Fact]
+    public void A_rejected_handler_without_a_reason_for_an_event_that_declared_a_reject_type_is_an_error()
+        => AssertClientError("NEVT011", """
+            using ReadyM.SDK.Attributes;
+            using ReadyM.SDK.Events;
+            using Other.Common;
+            namespace Other.Client;
+            [Service]
+            public partial class Rogue
+            {
+                [EventHandler(Stage.Rejected)]
+                public void Refused(in HitEvent e, EventContext ctx) { }
+            }
+            """);
+
     [Fact]
     public void Skipping_the_raising_client_outside_apply_is_an_error()
         => AssertClientError("NEVT013", """

@@ -96,8 +96,11 @@ internal class NetworkedEventHandlerGenerator : IIncrementalGenerator
         if (handler.Stage == Stage.Rejected)
         {
             if (handler.RejectType is null)
-                Report(context, location, "NEVT012", "Nothing to reject with",
-                    $"'{name}' handles Stage.Rejected for '{handler.Event.Name}', whose declaration named no Reject type, so there is no reason to hand it.");
+            {
+                if (handler.ReasonType is not null)
+                    Report(context, location, "NEVT012", "Nothing to reject with",
+                        $"'{name}' takes a reason at Stage.Rejected for '{handler.Event.Name}', whose declaration named no Reject type, so there is no reason to hand it. Drop the reason parameter.");
+            }
             else if (handler.ReasonType is null || !SymbolEqualityComparer.Default.Equals(handler.ReasonType, handler.RejectType))
                 Report(context, location, "NEVT011", "Wrong reject type",
                     $"'{name}' handles Stage.Rejected for '{handler.Event.Name}', which declared Reject = typeof({handler.RejectType.Name}), so its reason parameter must be a {handler.RejectType.Name}.");
@@ -308,7 +311,7 @@ internal class NetworkedEventHandlerGenerator : IIncrementalGenerator
                 ? (Stage)System.Convert.ToInt32(attribute.ConstructorArguments[0].Value)
                 : Stage.Observe;
 
-            var reason = method.Parameters.Length > 1
+            var reason = method.Parameters.Length > 1 && method.Parameters[1].Type.Name != "EventContext"
                 ? method.Parameters[1].Type as INamedTypeSymbol
                 : null;
 

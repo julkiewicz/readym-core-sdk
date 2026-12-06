@@ -11,6 +11,11 @@ namespace ReadyM.SDK.Attributes;
 /// [EventHandler(Stage.Validate)] // Apply, Observe
 /// public void CheckPlayerCanJoin(in PlayerJoinedEvent e, EventContext ctx)
 /// </code>
+/// Rejected also takes the reason, typed as the event's <c>Reject</c>, right after the event when the event declares one.
+/// <code>
+/// [EventHandler(Stage.Rejected)]
+/// public void OnJoinRefused(in PlayerJoinedEvent e, JoinReject reason, EventContext ctx)
+/// </code>
 /// Filter needs a <c>ref</c>, as it can change the event before it's applied.
 /// <code>
 /// [EventHandler(Stage.Filter)]
