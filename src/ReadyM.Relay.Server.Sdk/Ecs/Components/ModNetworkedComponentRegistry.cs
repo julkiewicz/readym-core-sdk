@@ -94,8 +94,7 @@ internal sealed class ModNetworkedComponentRegistry
     public NetworkedModComponentEntry GetModComponentEntry(string typeFullName)
         => throw OnlyOnTheAotSide(typeFullName);
 
-    // FixMe(2026-10-20-twins-bindings): no id reaches this side yet, so these throw. They answer from what a bind step of
-    // their own hands over, once a reader here needs them.
+    // Not supported on this side: no reader here asks for a networked id.
     public NetworkedComponentId GetNetworkedComponentId(Type type)
         => throw NoIdsYet(type.FullName!);
 
@@ -252,5 +251,5 @@ internal sealed class ModNetworkedComponentRegistry
         => new($"Mod components with ready-made pointers only exist on the AOT side; {typeFullName} is registered by its type here.");
 
     private static NotSupportedException NoIdsYet(string what)
-        => new($"Networked component ids are handed out on the AOT side and none reach the managed mod side yet ({what}).");
+        => new($"Networked component ids are handed out on the AOT side; the managed mod side does not answer id lookups ({what}).");
 }
