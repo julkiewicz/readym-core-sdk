@@ -66,24 +66,11 @@ internal sealed class FakeRelay : IDisposable
     /// <summary>The thread that built the relay stands in for the world's, the way a test drives everything from one.</summary>
     private readonly IsOnWorldThreadDelegate _isOnWorldThread;
 
-    // The v0 api binds every pointer in the bundle at construction, so none may be zero. These
-    // stand in for the parts of the relay this harness does not model; calling one says so.
+    // The entity api binds every entry at Bind, so none may be zero
     private readonly CreateNetworkedEntityDelegate _createNetworked;
-    private readonly CreateNetworkedPlayerEntityDelegate _createNetworkedPlayer = static (_, _, _, _) => throw NotModelled();
-    private readonly CreateNetworkedAreaEntityDelegate _createNetworkedArea = static (_, _, _, _) => throw NotModelled();
-    private readonly CreateNetworkedCellEntityDelegate _createNetworkedCell = static (_, _, _, _) => throw NotModelled();
     private readonly CreateNetworkedEntityInScopeDelegate _createNetworkedInScope;
-    private readonly DeleteEntityTreeDelegate _deleteTree = static (_, _) => throw NotModelled();
-    private readonly SetParentDelegate _setParent = static (_, _) => throw NotModelled();
-    private readonly GetParentDelegate _getParent = static _ => throw NotModelled();
-    private readonly GetChildrenDelegate _getChildren = static (_, _, _) => throw NotModelled();
-    private readonly unsafe TryGetAreaScopeEntityDelegate _tryGetAreaScope = static (_, _) => throw NotModelled();
-    private readonly CreateAreaScopeEntityDelegate _createAreaScope = static _ => throw NotModelled();
-    private readonly unsafe TryGetCellScopeEntityDelegate _tryGetCellScope = static (_, _) => throw NotModelled();
-    private readonly CreateCellScopeEntityDelegate _createCellScope = static _ => throw NotModelled();
-    private readonly unsafe TryGetEntityCellDelegate _tryGetEntityCell = static (_, _) => throw NotModelled();
 
-    // The dimension api binds every pointer too; only an entity's dimension is modelled, from SetDimension
+    // The dimension api binds every entry too; only an entity's dimension is modelled, from SetDimension
     private readonly EntityDimensionDelegate _entityDimension;
     private readonly unsafe CreateDimensionDelegate _createDimension = static (_, _) => throw NotModelled();
     private readonly DeleteDimensionDelegate _deleteDimension = static _ => throw NotModelled();
@@ -162,7 +149,8 @@ internal sealed class FakeRelay : IDisposable
         => (QueryCalls, SlotCalls, AliveCalls, CreateCalls, DeleteCalls, SetComponentCalls, FindByIndexCalls)
             = (0, 0, 0, 0, 0, 0, 0);
 
-    internal EcsApiPointers Pointers => new()
+    /// <summary>The entity api's binding, filled from this relay's own delegates as EntityApiBindings fills it.</summary>
+    internal ServerEntityApi.NativeBinding EntityApiBinding => new()
     {
         Query = Marshal.GetFunctionPointerForDelegate(_query),
         GetComponentSlot = Marshal.GetFunctionPointerForDelegate(_getComponentSlot),
@@ -176,19 +164,7 @@ internal sealed class FakeRelay : IDisposable
         CreateLocalEntity = Marshal.GetFunctionPointerForDelegate(_createLocalEntity),
         DeleteNetworkedEntity = Marshal.GetFunctionPointerForDelegate(_deleteEntity),
         CreateNetworkedEntity = Marshal.GetFunctionPointerForDelegate(_createNetworked),
-        CreateNetworkedPlayerEntity = Marshal.GetFunctionPointerForDelegate(_createNetworkedPlayer),
-        CreateNetworkedAreaEntity = Marshal.GetFunctionPointerForDelegate(_createNetworkedArea),
-        CreateNetworkedCellEntity = Marshal.GetFunctionPointerForDelegate(_createNetworkedCell),
         CreateNetworkedEntityInScope = Marshal.GetFunctionPointerForDelegate(_createNetworkedInScope),
-        DeleteEntityTree = Marshal.GetFunctionPointerForDelegate(_deleteTree),
-        SetParent = Marshal.GetFunctionPointerForDelegate(_setParent),
-        GetParent = Marshal.GetFunctionPointerForDelegate(_getParent),
-        GetChildren = Marshal.GetFunctionPointerForDelegate(_getChildren),
-        TryGetAreaScopeEntity = Marshal.GetFunctionPointerForDelegate(_tryGetAreaScope),
-        CreateAreaScopeEntity = Marshal.GetFunctionPointerForDelegate(_createAreaScope),
-        TryGetCellScopeEntity = Marshal.GetFunctionPointerForDelegate(_tryGetCellScope),
-        CreateCellScopeEntity = Marshal.GetFunctionPointerForDelegate(_createCellScope),
-        TryGetEntityCell = Marshal.GetFunctionPointerForDelegate(_tryGetEntityCell),
         IsOnWorldThread = Marshal.GetFunctionPointerForDelegate(_isOnWorldThread),
         MakeResident = Marshal.GetFunctionPointerForDelegate(_makeResident),
         EndResidency = Marshal.GetFunctionPointerForDelegate(_endResidency),
@@ -196,16 +172,17 @@ internal sealed class FakeRelay : IDisposable
         MakeResidentOfCell = Marshal.GetFunctionPointerForDelegate(_makeResidentOfCell)
     };
 
-    internal DimensionApiPointers Dimensions => new()
+    /// <summary>The dimension api's binding, filled from this relay's own delegates as DimensionApiBindings fills it.</summary>
+    internal DimensionApi.NativeBinding DimensionBinding => new()
     {
         Create = Marshal.GetFunctionPointerForDelegate(_createDimension),
         Delete = Marshal.GetFunctionPointerForDelegate(_deleteDimension),
         SetPlayerDimension = Marshal.GetFunctionPointerForDelegate(_setPlayerDimension),
         Exists = Marshal.GetFunctionPointerForDelegate(_dimensionExists),
         TryFind = Marshal.GetFunctionPointerForDelegate(_tryFindDimension),
-        PlayerDimension = Marshal.GetFunctionPointerForDelegate(_playerDimension),
-        CurrentDimension = Marshal.GetFunctionPointerForDelegate(_currentDimension),
-        EntityDimension = Marshal.GetFunctionPointerForDelegate(_entityDimension),
+        GetPlayerDimension = Marshal.GetFunctionPointerForDelegate(_playerDimension),
+        GetCurrentDimension = Marshal.GetFunctionPointerForDelegate(_currentDimension),
+        GetEntityDimension = Marshal.GetFunctionPointerForDelegate(_entityDimension),
         IsEntityOriginDimension = Marshal.GetFunctionPointerForDelegate(_isEntityOriginDimension),
         ResolveArea = Marshal.GetFunctionPointerForDelegate(_resolveArea),
     };
@@ -517,9 +494,13 @@ internal sealed class FakeRelay : IDisposable
     /// </summary>
     internal ServerEntityApi CreateEntityApi()
     {
-        var api = new ServerEntityApi(Pointers,
+        var dimensions = new DimensionApi();
+        dimensions.Bind(DimensionBinding);
+
+        var api = new ServerEntityApi(
             _shapes ?? throw new InvalidOperationException("Register the shapes before creating the entity api."),
-            _components, new DimensionApi(Dimensions));
+            _components, dimensions);
+        api.Bind(EntityApiBinding);
 
         _componentsById ??= new RelayComponentsById(this, api);
         return api;

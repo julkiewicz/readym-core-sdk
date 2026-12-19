@@ -5,24 +5,33 @@ using ReadyM.Native.Container;
 
 namespace ReadyM.Relay.Server.Sdk.Interop;
 
-/// <summary>The relay's index, used by the mod-generated code.</summary>
-internal sealed unsafe class RelayInternedStringIndex(InternedStringsPointers pointers) : IInternedStringIndex
+/// <summary>
+/// The relay's index, used by the mod-generated code: the managed twin of ServerInternedStringIndex, built empty and
+/// bound in bind step BindRelayInternedStringIndex.
+/// </summary>
+internal sealed unsafe class RelayInternedStringIndex : IInternedStringIndex
 {
-    private readonly TryGetInternedIdDelegate _tryGetId
-        = Marshal.GetDelegateForFunctionPointer<TryGetInternedIdDelegate>(pointers.TryGetId);
+    // Null until Bind
+    private TryGetInternedIdDelegate? _tryGetId;
+    private TryResolveInternedIdDelegate? _tryResolve;
+    private ReportUnresolvedInternedIdDelegate? _reportUnresolved;
 
-    private readonly TryResolveInternedIdDelegate _tryResolve
-        = Marshal.GetDelegateForFunctionPointer<TryResolveInternedIdDelegate>(pointers.TryResolve);
-
-    private readonly ReportUnresolvedInternedIdDelegate _reportUnresolved
-        = Marshal.GetDelegateForFunctionPointer<ReportUnresolvedInternedIdDelegate>(pointers.ReportUnresolved);
+    /// <summary>Bind step BindRelayInternedStringIndex: from here each member carries to ServerInternedStringIndex's.</summary>
+    public void Bind(ServerInternedStringIndex.NativeBinding binding)
+    {
+        _tryGetId = Marshal.GetDelegateForFunctionPointer<TryGetInternedIdDelegate>(binding.TryGetIdForWrite);
+        _tryResolve = Marshal.GetDelegateForFunctionPointer<TryResolveInternedIdDelegate>(binding.TryResolve);
+        _reportUnresolved = Marshal.GetDelegateForFunctionPointer<ReportUnresolvedInternedIdDelegate>(binding.ReportUnresolved);
+    }
 
     public bool TryGetIdForWrite(in NativeString256 value, out uint id)
     {
+        var tryGetId = Bound(_tryGetId);
+
         fixed (NativeString256* pointer = &value)
         {
             uint found;
-            var known = _tryGetId(pointer, &found) != 0;
+            var known = tryGetId(pointer, &found) != 0;
             id = found;
             return known;
         }
@@ -31,11 +40,15 @@ internal sealed unsafe class RelayInternedStringIndex(InternedStringsPointers po
     public bool TryResolve(uint id, out NativeString256 value)
     {
         NativeString256 found;
-        var known = _tryResolve(id, &found) != 0;
+        var known = Bound(_tryResolve)(id, &found) != 0;
         value = found;
         return known;
     }
 
     public void ReportUnresolved(uint id)
-        => _reportUnresolved(id);
+        => Bound(_reportUnresolved)(id);
+
+    private static T Bound<T>(T? member) where T : Delegate
+        => member ?? throw new InvalidOperationException(
+            "RelayInternedStringIndex is bound in BindRelayInternedStringIndex, and was called before it.");
 }
