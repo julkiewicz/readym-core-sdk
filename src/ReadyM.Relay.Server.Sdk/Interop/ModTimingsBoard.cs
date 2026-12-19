@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Logging;
+using ReadyM.Api.Interop;
 using ReadyM.Api.Multiplayer.Metrics;
 
 namespace ReadyM.Relay.Server.Sdk.Interop;
@@ -18,10 +20,19 @@ namespace ReadyM.Relay.Server.Sdk.Interop;
 /// nobody is watching pays nothing for it, and nothing has to be switched off when the watcher goes.
 /// </para>
 /// </remarks>
-internal sealed class ModTimingsBoard
+internal sealed class ModTimingsBoard(ILogger<ModTimingsBoard> logger) : IDisposable
 {
+    /// <summary>What the AOT side calls: Read, its one member.</summary>
+    public struct NativeBinding
+    {
+        public required IntPtr Read;   // ReadModTimingsDelegate
+    }
+
     /// <summary>Three samples of the server's: one late read does not stop the timing, a watcher gone does.</summary>
     public static readonly long Lease = 3 * Stopwatch.Frequency;
+
+    // Keeps the binding's delegate alive while the AOT side holds its pointer
+    private readonly PinnedDelegateStore _pinnedDelegates = new(logger);
 
     private byte[] _posted = [];
     private long _lastRead;
@@ -58,6 +69,18 @@ internal sealed class ModTimingsBoard
         posted.CopyTo(buffer);
         return posted.Length;
     }
+
+    /// <summary>
+    /// Bind step BindModTimingsBoard's managed end: pins the copy of the last window posted, which the AOT side's
+    /// metrics sampler reads through ModTimingsBoardProxy from its own thread.
+    /// </summary>
+    public unsafe NativeBinding CreateNativeBinding() => new()
+    {
+        Read = _pinnedDelegates.PinDelegate(new ReadModTimingsDelegate((buffer, capacity)
+            => Read(new Span<byte>(buffer, capacity), Stopwatch.GetTimestamp()))),
+    };
+
+    public void Dispose() => _pinnedDelegates.Dispose();
 
     /// <summary>What <see cref="Read"/> copied out, as it was posted.</summary>
     public static ModSample[] Parse(ReadOnlySpan<byte> posted)

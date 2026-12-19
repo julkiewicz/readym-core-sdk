@@ -172,6 +172,15 @@ internal sealed class FakeRelay : IDisposable
         MakeResidentOfCell = Marshal.GetFunctionPointerForDelegate(_makeResidentOfCell)
     };
 
+    /// <summary>The component slots' binding, filled from this relay's own GetComponentSlot as UnifiedComponentQueryEngine fills it.</summary>
+    internal EcsApi.NativeBinding EcsApiBinding => new()
+    {
+        GetComponentSlot = Marshal.GetFunctionPointerForDelegate(_getComponentSlot),
+    };
+
+    /// <summary>The "all" twin every entity api of this relay reads its ids from, for a host that builds its own EcsApi.</summary>
+    internal ModAllComponentRegistry Components => _components;
+
     /// <summary>The dimension api's binding, filled from this relay's own delegates as DimensionApiBindings fills it.</summary>
     internal DimensionApi.NativeBinding DimensionBinding => new()
     {
@@ -502,37 +511,21 @@ internal sealed class FakeRelay : IDisposable
             _components, dimensions);
         api.Bind(EntityApiBinding);
 
-        _componentsById ??= new RelayComponentsById(this, api);
         return api;
     }
 
-    // What the post-create callback reads an entity's components through, over the first entity api built
-    private RelayComponentsById? _componentsById;
+    // What runs on every entity this relay creates, from BindExtensionNativeInit
+    private IExtensionNativeInit? _extensionNativeInit;
 
-    /// <summary>An entity's components by its id, over the first entity api this relay built.</summary>
-    internal IComponentsById ComponentsById
-        => _componentsById ?? throw new InvalidOperationException("Build the entity api before reading components by id.");
-
-    private Action<RawEntity, bool>? _postCreate;
-
-    /// <summary>What runs on every entity this relay creates, as the real relay's post-create callback does.</summary>
-    // FixMe(2026-10-20-twins-bindings-callbacks): the relay's ArchetypeRegistry takes its post-create callback after it is
-    // built, and this models it the same way. Both become a binding target taken in the constructor.
-    internal void UsePostCreateInit(Action<RawEntity, bool> postCreate) => _postCreate = postCreate;
+    /// <summary>
+    /// The fake relay stands in for the AOT side, so it takes the native init in a bind step of its own, once the entity
+    /// api and the native init over it exist; the hosts register components and shapes on the relay before either can.
+    /// CreateLocalEntityImpl runs it on every entity this relay creates, as ExtensionNativeInitProxy does.
+    /// </summary>
+    internal void BindExtensionNativeInit(IExtensionNativeInit extensionNativeInit) => _extensionNativeInit = extensionNativeInit;
 
     /// <summary>The container the assembly's archetype registrations are scanned into.</summary>
     private sealed class ScanContainer : DependencyContainerBase;
-
-    /// <summary>An entity's components by its id, through an entity api of this relay, as the real callback reads them.</summary>
-    private sealed class RelayComponentsById(FakeRelay relay, ServerEntityApi api) : IComponentsById
-    {
-        public bool Has<T>(int entityId) where T : struct, IComponent
-            => relay._idsByName.TryGetValue(typeof(T).FullName!, out var id)
-               && relay._entities[entityId].Archetype.HeapOrNull(id) is not null;
-
-        public ref T Ref<T>(int entityId) where T : struct, IComponent
-            => ref api.Locate(RawEntities.From(entityId, relay._entities[entityId].Revision), relay.IdOf(typeof(T))).As<T>();
-    }
 
     /// <summary>The id the relay assigned, for a caller that drives Query itself rather than through the SDK.</summary>
     internal int ComponentId<T>() where T : struct => IdOf(typeof(T));
@@ -624,13 +617,14 @@ internal sealed class FakeRelay : IDisposable
         return 1;
     }
 
-    /// <summary>Creates the entity, then runs what the real relay's post-create callback runs for an entity made here.</summary>
+    /// <summary>Creates the entity, then runs the native init on it, as the real relay's ArchetypeRegistry does.</summary>
     private RawEntity CreateLocalEntityImpl(ArchetypeId archetype)
     {
         CreateCalls++;
         var entity = Create(_archetypeShapes[archetype]);
 
-        _postCreate?.Invoke(entity, true);
+        (_extensionNativeInit ?? throw new InvalidOperationException(
+            "The fake relay is bound in BindExtensionNativeInit, and an entity was created before it.")).Run(entity, true);
 
         return entity;
     }

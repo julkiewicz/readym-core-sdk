@@ -1,6 +1,7 @@
 ﻿using Friflo.Engine.ECS;
 using Microsoft.Extensions.Logging;
 using ReadyM.Api.DI;
+using ReadyM.Relay.Server.Sdk.Ecs;
 using ReadyM.SDK.Archetypes;
 using ReadyM.SDK.Entities;
 using ReadyM.SDK.Server;
@@ -64,7 +65,14 @@ public abstract class ServerSdkTest : IDisposable
         container.RegisterSingleton<ServiceSwitchboard>();
         container.RegisterMapping<IServices, ServiceSwitchboard>();
         container.RegisterSingleton<EntityHandlerRegistry>();
-        Relay.UsePostCreateInit(new ExtensionNativeInit(Api, container.Resolve<EntityHandlerRegistry>(), Relay.ComponentsById).Run);
+
+        // The component slots' twin is built unbound over the relay's ids and bound, then the native init over it is
+        // bound to the relay
+        var ecs = new EcsApi(Relay.Components);
+        ecs.Bind(Relay.EcsApiBinding);
+        _extensionNativeInit = new ExtensionNativeInit(Api, container.Resolve<EntityHandlerRegistry>(), new EcsComponentsById(ecs),
+            new FailOnErrorLogger<ExtensionNativeInit>());
+        Relay.BindExtensionNativeInit(_extensionNativeInit);
         Container = container;
         Entities = new ServerEntities(Api);
     }
@@ -93,9 +101,13 @@ public abstract class ServerSdkTest : IDisposable
     /// <summary>The services create handlers resolve out of.</summary>
     protected IDependencyContainer Container { get; }
 
+    // Disposed with the test, so its pinned delegates are freed
+    private readonly ExtensionNativeInit _extensionNativeInit;
+
     public void Dispose()
     {
         ((TestContainer)Container).Dispose();
+        _extensionNativeInit.Dispose();
         Relay.Dispose();
     }
 

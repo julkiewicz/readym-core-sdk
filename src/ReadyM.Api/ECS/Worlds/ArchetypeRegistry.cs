@@ -117,12 +117,12 @@ internal sealed partial class ArchetypeRegistry : IArchetypeRegistry, IArchetype
     /// components, so <see cref="NativeInitCallback"/> cannot see them and the mod side has to do it. Null when no
     /// managed mod side is attached, which is always the case on the client.
     /// </summary>
-    private Action<ArchetypeId, RawEntity, bool>? _modPostCreateInit;
+    private readonly IExtensionNativeInit? _extensionNativeInit;
 
     /// <summary>
     /// Tells the managed mod side an entity is about to be deleted, so [DeleteHandler]s can run. Null on the client.
     /// </summary>
-    private Action<RawEntity>? _modEntityDeletedCallback;
+    private readonly IExtensionNativeDelete? _extensionNativeDelete;
 
     private Thread? _thread;
 
@@ -158,11 +158,16 @@ internal sealed partial class ArchetypeRegistry : IArchetypeRegistry, IArchetype
     /// ids.
     /// </summary>
     /// <param name="bindings">Which shapes are the game's archetypes, merged into them at the seal.</param>
+    /// <param name="extensionNativeInit">The managed mod side's part of creating an entity; none on the client.</param>
+    /// <param name="extensionNativeDelete">The managed mod side's part of deleting an entity; none on the client.</param>
     public ArchetypeRegistry(EntityStore world, ILogger logger, IEnumerable<IArchetypeRegistration> registrations,
-        IEnumerable<IArchetypeShapeBindings> bindings)
+        IEnumerable<IArchetypeShapeBindings> bindings, IExtensionNativeInit? extensionNativeInit = null,
+        IExtensionNativeDelete? extensionNativeDelete = null)
     {
         _world = world;
         _logger = logger;
+        _extensionNativeInit = extensionNativeInit;
+        _extensionNativeDelete = extensionNativeDelete;
         _consCallback = new CreateEntityBatchCallback();
         _nativeInitCallback = new NativeInitCallback();
 
@@ -185,7 +190,7 @@ internal sealed partial class ArchetypeRegistry : IArchetypeRegistry, IArchetype
         world.OnEntityDelete += ev =>
         {
             AssertThreadId();
-            _modEntityDeletedCallback?.Invoke(ev.Entity.RawEntity);
+            _extensionNativeDelete?.Run(ev.Entity.RawEntity);
         };
     }
 
@@ -389,17 +394,6 @@ internal sealed partial class ArchetypeRegistry : IArchetypeRegistry, IArchetype
     private static InvalidOperationException SealedFor(string what)
         => new($"ArchetypeRegistry is sealed, so it cannot {what}: register through an IArchetypeRegistration ArchetypeRegistry receives.");
 
-    /// <summary>
-    /// Registers the managed mod side's native init hook. Called once while the managed mod side initializes.
-    /// </summary>
-    public void SetModPostCreateInit(Action<ArchetypeId, RawEntity, bool>? callback)
-        => _modPostCreateInit = callback;
-
-    /// <summary>
-    /// Registers the managed mod side's delete hook. Called once while the managed mod side initializes.
-    /// </summary>
-    public void SetModEntityDeletedCallback(Action<RawEntity>? callback) => _modEntityDeletedCallback = callback;
-
     /// <param name="local">False for an entity that was created elsewhere and is arriving here.</param>
     internal Entity CreateEntity(
         ArchetypeId archetypeId,
@@ -423,7 +417,7 @@ internal sealed partial class ArchetypeRegistry : IArchetypeRegistry, IArchetype
         // Mod components are stride components here, so their init has to happen on the mod side. This runs before
         // anything can observe the entity, which matters for remote entities: the containers must exist before a
         // snapshot or delta is applied into them.
-        _modPostCreateInit?.Invoke(archetypeId, entity.RawEntity, local);
+        _extensionNativeInit?.Run(entity.RawEntity, local);
 
         _archetypeByEntityId[entity.Id] = archetypeId;
 
